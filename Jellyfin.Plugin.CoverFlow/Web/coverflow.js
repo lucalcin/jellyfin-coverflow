@@ -363,6 +363,10 @@
         return Boolean(entry && (entry.ecfMusicKind || entry.Type === 'Playlist' || entry.Type === 'MusicArtist'));
     }
 
+    function isMusicArtist(entry) {
+        return entry.Type === 'MusicArtist' || entry.ecfMusicKind === 'artists' || entry.ecfMusicKind === 'albumartists';
+    }
+
     function musicGroupKind(entry) {
         return entry.ecfMusicKind || (entry.Type === 'Playlist' ? 'playlists' : 'artists');
     }
@@ -2399,8 +2403,21 @@
                 );
             }
             var surface = element('span', 'ecf-cover-surface');
-            surface.appendChild(element('span', 'ecf-card-placeholder', ['MusicAlbum', 'Audio'].includes(entry.Type)
-                || isMusicGroup(entry) ? '♫' : '▤'));
+            var placeholder = element('span', 'ecf-card-placeholder', isMusicArtist(entry) ? ''
+                : ['MusicAlbum', 'Audio'].includes(entry.Type) || isMusicGroup(entry) ? '♫' : '▤');
+            if (isMusicArtist(entry)) {
+                var portrait = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                portrait.setAttribute('viewBox', '0 0 24 24');
+                portrait.setAttribute('width', '40%');
+                portrait.setAttribute('height', '40%');
+                portrait.setAttribute('fill', 'currentColor');
+                portrait.setAttribute('aria-hidden', 'true');
+                var silhouette = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                silhouette.setAttribute('d', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5Z');
+                portrait.appendChild(silhouette);
+                placeholder.appendChild(portrait);
+            }
+            surface.appendChild(placeholder);
             front.appendChild(surface);
             if (isGroup) {
                 front.appendChild(translatedElement('span', 'ecf-kind-badge', entry.kind === 'series'
@@ -2586,25 +2603,33 @@
         tryCandidate(0);
     }
 
-    function getPrimaryImageUrl(itemId) {
+    function getPrimaryImageUrl(itemId, personName) {
         var serverAddress = typeof state.api.serverAddress === 'function'
             ? state.api.serverAddress()
             : window.location.origin;
+        var imagePath = personName ? '/Persons/' + (typeof state.api.encodeName === 'function'
+            ? state.api.encodeName(personName)
+            : encodeURIComponent(personName.replace(/[\/&?]/g, '-')).replace(/'/g, '%27'))
+            : '/Items/' + encodeURIComponent(itemId);
         return serverAddress.replace(/\/$/, '')
-            + '/Items/' + encodeURIComponent(itemId)
+            + imagePath
             + '/Images/Primary?maxWidth=' + (window.innerWidth <= 600 ? 400 : 720) + '&quality=85';
     }
 
     function loadMusicGroupCover(card, entry) {
+        var artist = isMusicArtist(entry);
         var surface = card.querySelector('.ecf-cover-surface');
         var image = element('img');
         image.alt = '';
         image.decoding = 'async';
         image.addEventListener('load', function showArtistOrGenre() { surface.replaceChildren(image); }, { once: true });
         image.addEventListener('error', async function useAlbumArtwork() {
+            // Artist cards always represent the person. A missing portrait
+            // keeps the silhouette instead of displaying an unrelated album.
+            if (artist) { return; }
             try {
-                // Only visible cards ask for one representative album. Artists
-                // and genres are filters, never filesystem parent folders.
+                // Only visible cards ask for representative artwork. Genres
+                // are filters, never filesystem parent folders.
                 var response = await musicGroupPage(entry, 0, 1);
                 var album = (response.Items || [])[0];
                 if (!album || !card.isConnected) { return; }
@@ -2615,7 +2640,9 @@
                 fallback.src = getPrimaryImageUrl(album.Id);
             } catch (error) { /* Missing artwork must not block navigation. */ }
         }, { once: true });
-        image.src = getPrimaryImageUrl(entry.Id);
+        // Jellyfin 12 Persons are separate from BaseItems: their photos use
+        // the name-based Persons endpoint, with the native client's encoding.
+        image.src = getPrimaryImageUrl(entry.Id, artist && entry.Type !== 'MusicArtist' ? entry.Name : null);
     }
 
     async function loadFolderCover(card, entry) {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.10 — 2026-12-26
+
+- Use the dedicated Jellyfin Persons image endpoint for artist portraits in
+  both Artists and Album artists, with native name encoding.
+- Keep an artist silhouette when no portrait is available; artist cards no
+  longer fall back to an album cover. Genre and playlist fallbacks are preserved.
+
 ## 0.4.9 — 2026-11-05
 
 - Match each music section: albums, album artists, artists, playlists, songs,

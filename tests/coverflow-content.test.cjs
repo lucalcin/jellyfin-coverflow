@@ -59,7 +59,7 @@ function runtime(storage = new Map()) {
         localStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value),
             get length() { return storage.size; }, key: index => [...storage.keys()][index] },
     };
-    const document = { createElement: tag => new Node(tag), getElementById: () => null,
+    const document = { createElement: tag => new Node(tag), createElementNS: (namespace, tag) => new Node(tag), getElementById: () => null,
         documentElement: { getAttribute: name => name === 'lang' ? 'it' : null },
         body: { style: {} }, removeEventListener() {}, addEventListener() {} };
     const source = fs.readFileSync(path.join(__dirname, '../Jellyfin.Plugin.CoverFlow/Web/coverflow.js'), 'utf8')
@@ -201,18 +201,34 @@ test('playlists preserve stored sequence and repeated tracks with distinct playl
     assert.equal(new Set(r.state.cards.map(card => card.dataset.entryKey)).size, 3);
 });
 
-test('artist artwork uses its own image then a filtered album, never the series-poster endpoint', async () => {
-    const r = runtime(); musicView(r, 2); let options;
-    r.state.api.getItems = async (user, q) => { options = q; return { Items: [{ Id: 'artwork' }] }; };
-    const card = addEntry(r, { Id: 'person', Type: 'Person', IsFolder: true, Name: 'Bach', ecfMusicKind: 'albumartists' });
-    // The image loader starts on visible cards; trigger it explicitly in this DOM fixture.
+test('both artist sections use person portraits and keep a silhouette when the portrait is missing', async () => {
+    const r = runtime(); let calls = 0;
+    r.state.api.getItems = async () => { calls++; return { Items: [{ Id: 'artwork' }] }; };
     const original = r.document.createElement; const images = [];
     r.document.createElement = tag => { const node = original(tag); if (tag === 'img') images.push(node); return node; };
-    r.loadCardImage(card, r.state.entries[0]);
-    assert.match(images[0].src, /\/Items\/person\/Images\/Primary/);
-    await images[0].events.error();
-    assert.equal(options.PersonIds, 'person'); assert.equal(options.ParentId, 'library');
-    assert.match(images[1].src, /\/Items\/artwork\/Images\/Primary/);
+    for (const [tab, kind] of [[2, 'albumartists'], [3, 'artists']]) {
+        musicView(r, tab);
+        const card = addEntry(r, { Id: 'person', Type: 'Person', IsFolder: true, Name: 'Bach & Sons?', ecfMusicKind: kind });
+        r.loadCardImage(card, r.state.entries[0]);
+        const image = images.at(-1);
+        assert.match(image.src, /\/Persons\/Bach%20-%20Sons-\/Images\/Primary/);
+        assert.equal(card.querySelector('.ecf-card-placeholder').children[0].tagName, 'SVG');
+        const before = images.length; await image.events.error();
+        assert.equal(images.length, before); assert.equal(calls, 0);
+        assert.equal(card.querySelector('.ecf-cover-surface').children[0].className, 'ecf-card-placeholder');
+        image.events.load(); assert.equal(card.querySelector('.ecf-cover-surface').children[0], image);
+    }
+});
+
+test('genre and playlist artwork can still use a representative album or track', async () => {
+    const r = runtime(); musicView(r, 6); let options;
+    r.state.api.getItems = async (user, q) => { options = q; return { Items: [{ Id: 'artwork' }] }; };
+    const original = r.document.createElement; const images = [];
+    r.document.createElement = tag => { const node = original(tag); if (tag === 'img') images.push(node); return node; };
+    const card = addEntry(r, { Id: 'genre', Type: 'MusicGenre', Name: 'Classical', ecfMusicKind: 'genres' });
+    r.loadCardImage(card, r.state.entries[0]); await images.at(-1).events.error();
+    assert.equal(options.GenreIds, 'genre'); assert.equal(options.ParentId, 'library');
+    assert.match(images.at(-1).src, /\/Items\/artwork\/Images\/Primary/);
 });
 
 test('stalled catalog requests time out once and clear the recovering-selection state', async () => {
