@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.12 — 2026-12-26
+
+- Fix remembered music views opening before library discovery completes. Derive
+  the collection type from the native route instead of requesting generic items.
+- Refresh an open context when late discovery identifies its collection type.
+- Cover delayed library discovery in unit and music-browser regression checks.
+
 ## 0.4.11 — 2026-12-26
 
 - Fix empty artist views stuck at "Restoring the current item": use the native

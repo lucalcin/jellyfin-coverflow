@@ -135,6 +135,32 @@ test('artist selection uses MusicArtist IDs rather than same-name person-credit 
     assert.equal(r.state.title.textContent, 'Bach');
 });
 
+test('remembered music can open before library discovery without querying albums for an artist ID', async () => {
+    const r = runtime();
+    r.window.location.hash = '#/music?topParentId=library&collectionType=music&tab=3';
+    r.window.location.href = r.window.location.origin + '/web/' + r.window.location.hash;
+    r.state.libraryViews = {}; r.state.activeLibraryId = null; r.state.activeCollectionType = '';
+    r.state.api.getItems = async () => { throw new Error('No generic catalog during music discovery'); };
+    r.state.api.getArtists = async () => ({ Items: [{ Id: 'native', Name: 'Bach', Type: 'MusicArtist' }], TotalRecordCount: 1 });
+    r.state.overlay.hidden = true;
+    const scope = r.getSelectionScope(); r.state.selectionAnchors[scope] = { id: 'native', scope, parentId: 'library' };
+    await r.openCoverFlow();
+    assert.equal(r.state.activeCollectionType, 'music'); assert.equal(r.state.entries[0].Id, 'native');
+    assert.equal(r.state.title.textContent, 'Bach'); assert.equal(r.state.reordering, false);
+});
+
+test('late library discovery corrects an already-open unknown library type', async () => {
+    const r = runtime(); r.state.activeCollectionType = ''; r.state.activeCatalogKey = 'items';
+    r.state.libraryViews.library = { CollectionType: 'music' };
+    r.state.api.getItems = async (user, q) => {
+        assert.equal(q.IncludeItemTypes, 'MusicAlbum'); return { Items: [{ Id: 'album', Type: 'MusicAlbum', Name: 'Album' }], TotalRecordCount: 1 };
+    };
+    // The generic library route gains its music context from discovery.
+    r.syncOpenLibrary(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(r.state.activeCollectionType, 'music'); assert.equal(r.state.activeCatalogKey, 'music:albums');
+    assert.equal(r.state.entries[0].Id, 'album');
+});
+
 test('a cold-open missing selection clears recovery labels and enables an explicit catalog retry', async () => {
     const r = runtime(); musicView(r, 3); r.state.catalogRetryButton = new Node('button');
     r.state.api.getArtists = async () => ({ Items: [{ Id: 'native', Name: 'Bach', Type: 'MusicArtist' }], TotalRecordCount: 1 });

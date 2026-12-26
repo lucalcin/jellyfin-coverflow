@@ -352,6 +352,20 @@
         return 'albums';
     }
 
+    function getCollectionType(libraryId) {
+        var known = state.libraryViews[libraryId];
+        if (known && known.CollectionType) { return String(known.CollectionType).toLowerCase(); }
+        if (libraryId !== getCurrentLibraryId()) { return ''; }
+        // Auto-open may run before getUserViews resolves. Native music routes
+        // already identify their library type, so never query a generic catalog.
+        var hash = window.location.hash || '';
+        var params = new URLSearchParams(window.location.search + '&' + (hash.split('?')[1] || ''));
+        var type = params.get('collectionType');
+        var routes = { music: 'music', movies: 'movies', tv: 'tvshows', books: 'books',
+            homevideos: 'homevideos', photos: 'photos', boxsets: 'boxsets' };
+        return type ? type.toLowerCase() : routes[hash.replace(/^#?\//, '').split('?')[0]] || '';
+    }
+
     function getCatalogKey() {
         var music = getMusicView();
         return music ? 'music:' + music : 'items';
@@ -1144,7 +1158,8 @@
         }
         var sort = getCurrentSortSettings();
         var libraryChanged = libraryId !== state.activeLibraryId;
-        var contextChanged = getCatalogKey() !== state.activeCatalogKey;
+        var contextChanged = getCatalogKey() !== state.activeCatalogKey
+            || getCollectionType(libraryId) !== state.activeCollectionType;
         var sortChanged = sort.by !== state.activeSortBy || sort.order !== state.activeSortOrder;
         if (libraryChanged || contextChanged) {
             selectLibrary(libraryId);
@@ -1815,6 +1830,7 @@
         var sort = getCurrentSortSettings();
         var sortChanged = state.activeSortBy !== sort.by || state.activeSortOrder !== sort.order;
         if (libraryId && (state.activeLibraryId !== libraryId || state.activeCatalogKey !== getCatalogKey()
+            || state.activeCollectionType !== getCollectionType(libraryId)
             || normalizeItemId(state.folderId || state.activeLibraryId) !== normalizeItemId(getNativeParentId()))) {
             selectLibrary(libraryId);
             sortChanged = false;
@@ -1852,9 +1868,7 @@
         var sort = getCurrentSortSettings();
         state.loadGeneration += 1;
         state.activeLibraryId = libraryId;
-        state.activeCollectionType = String(
-            state.libraryViews[libraryId] && state.libraryViews[libraryId].CollectionType || ''
-        ).toLowerCase();
+        state.activeCollectionType = getCollectionType(libraryId);
         state.activeSortBy = sort.by;
         state.activeSortOrder = sort.order;
         state.books = [];

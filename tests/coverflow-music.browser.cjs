@@ -15,7 +15,7 @@ button{height:48px;min-width:48px}svg{width:24px;height:24px}main{padding-top:80
 location.hash='#/music?topParentId=library&tab=0';
 window.query=async(route,q)=>{const params=new URLSearchParams(q);return(await fetch('/'+route+'?'+params)).json();};
 window.ApiClient={getCurrentUserId:()=> 'user',serverInfo:{Id:'server'},serverAddress:()=>location.origin,
-getUserViews:async()=>({Items:[{Id:'library',Name:'Classica',CollectionType:'music'}]}),
+getUserViews:()=>new Promise(resolve=>{window.finishLibraryDiscovery=()=>resolve({Items:[{Id:'library',Name:'Classica',CollectionType:'music'}]});}),
 getItems:(u,q)=>query('Items',q),getPeople:(u,q)=>query('Persons',q),getArtists:(u,q)=>query('Artists',q),getAlbumArtists:(u,q)=>query('Artists/AlbumArtists',q),getGenres:(u,q)=>query('Genres',q),
 getUrl:(route,q)=>'/'+route+'?'+new URLSearchParams(q),getJSON:async url=>(await fetch(url)).json()};
 window.chooseSection=async tab=>{location.hash='#/music?topParentId=library&tab='+tab;
@@ -108,6 +108,9 @@ test('music menu changes catalog, artist drill returns to its selected person, a
         assert.doesNotMatch(await page.evaluate(() => window.__effectaBookCoverFlow.title.textContent), /Recupero/);
         assert.doesNotMatch(await page.evaluate(() => window.__effectaBookCoverFlow.subtitle.textContent), /Caricamento/);
         await page.locator('.ecf-catalog-retry').click(); await current('album', 'music:albums');
+        await page.evaluate(() => finishLibraryDiscovery());
+        await page.waitForFunction(() => window.__effectaBookCoverFlow.libraryViews.library?.CollectionType === 'music');
+        await current('album', 'music:albums');
         assert.deepEqual(errors, []);
         assert.equal(requests.some(call => call.route === '/Persons'), false);
         assert.ok(requests.length < 45, 'bounded catalog requests, without a restoration loop');
