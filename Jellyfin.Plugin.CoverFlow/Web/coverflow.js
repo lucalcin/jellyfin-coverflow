@@ -36,6 +36,7 @@
         searchInput: null,
         searchResult: null,
         keyboardButton: null,
+        catalogRetryButton: null,
         arrowHoldStop: null,
         flowPosition: null,
         visibleCards: [],
@@ -166,6 +167,8 @@
         sameFolder: [null, 'Selection saved in its folder: open the same folder in Jellyfin.', 'La selezione resta memorizzata nella sua cartella: apri la stessa cartella in Jellyfin.'],
         excluded: [null, 'The current item is excluded by this view’s filters.', 'L’elemento corrente non è presente nei filtri di questa vista.'],
         restoreError: [null, 'Selection saved; unable to restore the native page.', 'Selezione conservata; impossibile ripristinare la pagina nativa.'],
+        selectionMissing: [null, 'The selected item is unavailable. Reload the catalog or choose an item in Grid/List.', 'L’elemento selezionato non è disponibile. Ricarica il catalogo o scegli un elemento in Griglia/Elenco.'],
+        reloadCatalog: [null, 'Reload catalog', 'Ricarica catalogo'],
         sortError: [null, 'Sorting incomplete; previous selection retained. Try changing the order again.', 'Riordinamento non completato: mantenuta la selezione precedente. Riprova cambiando ordine.']
     };
 
@@ -376,11 +379,13 @@
         options = Object.assign({}, options);
         delete options.__ecfCatalog;
         if (kind === 'albumartists' || kind === 'artists') {
-            options.PersonTypes = kind === 'albumartists' ? 'AlbumArtist' : 'Artist';
-            delete options.IncludeItemTypes;
-            delete options.includeitemtypes;
+            // MusicArtist IDs are the IDs used by native music cards. Persons
+            // contains separate credit records, even for the same display name.
+            delete options.PersonTypes;
             delete options.persontypes;
-            return catalogRequest(state.api.getPeople(userId, options)).then(function markArtists(response) {
+            var request = kind === 'albumartists' ? state.api.getAlbumArtists(userId, options)
+                : state.api.getArtists(userId, options);
+            return catalogRequest(request).then(function markArtists(response) {
                 return Object.assign({}, response, { Items: (response.Items || []).map(function artist(item) {
                     return Object.assign({}, item, { ecfMusicKind: kind });
                 }) });
@@ -1735,7 +1740,19 @@
         state.keyboardButton.addEventListener('click', function toggleKeyboard() {
             setSearchVisible(state.searchPanel.hidden);
         });
-        controls.append(previous, state.backButton, next, state.keyboardButton);
+        state.catalogRetryButton = element('button', 'ecf-icon-button ecf-catalog-retry', '↻');
+        state.catalogRetryButton.type = 'button';
+        state.catalogRetryButton.hidden = true;
+        translated(state.catalogRetryButton, 'reloadCatalog', [], 'title');
+        translated(state.catalogRetryButton, 'reloadCatalog', [], 'aria-label');
+        state.catalogRetryButton.addEventListener('click', function retryCatalog() {
+            // Only an explicit retry can drop an unavailable cold-open anchor.
+            // During a reorder the previous visible item must stay selected.
+            var preserve = state.entries.length > 0;
+            if (!preserve) { delete state.selectionAnchors[getSelectionScope(state.folderId || state.activeLibraryId)]; }
+            loadBooks(preserve);
+        });
+        controls.append(previous, state.backButton, next, state.keyboardButton, state.catalogRetryButton);
         state.searchPanel = element('div', 'ecf-search');
         state.searchPanel.id = 'ecf-prefix-search';
         state.searchPanel.hidden = true;
@@ -1924,6 +1941,8 @@
     async function loadBooks(preserveSelection, explicitAnchorId) {
         var selected = preserveSelection && state.entries[state.index];
         var anchorId = explicitAnchorId || selected && selected.Id;
+        var missingAnchor = false;
+        if (state.catalogRetryButton) { state.catalogRetryButton.hidden = true; }
         state.reordering = Boolean(anchorId);
         if (anchorId) {
             if (explicitAnchorId && (!state.entries[state.index]
@@ -1981,6 +2000,7 @@
                 scanned += page.length;
             }
             if (anchorId && !seen.has(normalizeItemId(anchorId))) {
+                missingAnchor = true;
                 throw new Error('The selected item is absent from the reordered library.');
             }
             state.books = items;
@@ -2005,12 +2025,17 @@
             console.error('CoverFlow: unable to load library items.', error);
             state.reordering = false;
             state.stage.classList.remove('is-locating');
-            if (anchorId) {
+            if (state.entries.length) {
+                // Restore the old item's heading too, not just its cards.
+                renderBooks();
                 setStatus('sortError', true);
             } else {
+                state.loadingComplete = true;
+                renderBooks();
                 translated(state.subtitle, 'error');
-                setStatus('error', true);
+                setStatus(missingAnchor ? 'selectionMissing' : 'error', true);
             }
+            if (state.catalogRetryButton) { state.catalogRetryButton.hidden = false; }
         }
     }
 

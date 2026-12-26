@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.11 — 2026-12-26
+
+- Fix empty artist views stuck at "Restoring the current item": use the native
+  Artists/AlbumArtists endpoints and MusicArtist IDs rather than person credits.
+  The installed Jellyfin 12.4 frontend uses these distinct music endpoints.
+- Preserve native artist selection, portraits and library-scoped album browsing.
+- On failure, restore the previous item's heading or exit the initial loading
+  state with an accurate message. Offer an explicit catalog retry instead of
+  silently dropping an unavailable selection.
+- Add distinct artist/credit ID and cold-open recovery regression checks.
+
 ## 0.4.10 — 2026-12-26
 
 - Use the dedicated Jellyfin Persons image endpoint for artist portraits in

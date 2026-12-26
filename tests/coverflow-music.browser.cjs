@@ -16,7 +16,7 @@ location.hash='#/music?topParentId=library&tab=0';
 window.query=async(route,q)=>{const params=new URLSearchParams(q);return(await fetch('/'+route+'?'+params)).json();};
 window.ApiClient={getCurrentUserId:()=> 'user',serverInfo:{Id:'server'},serverAddress:()=>location.origin,
 getUserViews:async()=>({Items:[{Id:'library',Name:'Classica',CollectionType:'music'}]}),
-getItems:(u,q)=>query('Items',q),getPeople:(u,q)=>query('Persons',q),getGenres:(u,q)=>query('Genres',q),
+getItems:(u,q)=>query('Items',q),getPeople:(u,q)=>query('Persons',q),getArtists:(u,q)=>query('Artists',q),getAlbumArtists:(u,q)=>query('Artists/AlbumArtists',q),getGenres:(u,q)=>query('Genres',q),
 getUrl:(route,q)=>'/'+route+'?'+new URLSearchParams(q),getJSON:async url=>(await fetch(url)).json()};
 window.chooseSection=async tab=>{location.hash='#/music?topParentId=library&tab='+tab;
  const names=['albums','suggestions','albumartists','artists','playlists','songs','genres','collections'];
@@ -25,7 +25,7 @@ window.chooseSection=async tab=>{location.hash='#/music?topParentId=library&tab=
  document.getElementById('sort').hidden=tab===1;
  if(tab===1){document.querySelector('main').textContent='Native suggestions';return;}
  const q={parentId:'library',limit:100,startIndex:0};let route='Items';
- if(tab===2||tab===3){route='Persons';q.personTypes=tab===2?'AlbumArtist':'Artist';}
+ if(tab===2||tab===3){route=tab===2?'Artists/AlbumArtists':'Artists';q.includeItemTypes='MusicAlbum';}
  else if(tab===6){route='Genres';q.includeItemTypes='MusicAlbum';}
  else{q.includeItemTypes={0:'MusicAlbum',4:'Playlist',5:'Audio',7:'BoxSet'}[tab];q.sortBy='SortName';q.sortOrder='Ascending';}
  const response=await query(route,q);document.querySelector('main').replaceChildren(...response.Items.map(item=>{
@@ -49,7 +49,8 @@ test('music menu changes catalog, artist drill returns to its selected person, a
         const q = Object.fromEntries([...url.searchParams].map(([k, v]) => [k.toLowerCase(), v]));
         requests.push({ route: url.pathname, q });
         let items;
-        if (url.pathname === '/Persons') { items = [{ Id: q.persontypes === 'AlbumArtist' ? 'album-artist' : 'artist', Name: 'Bach', Type: 'Person', IsFolder: false }]; }
+        if (url.pathname === '/Persons') { items = [{ Id: 'different-credit-id', Name: 'Bach', Type: 'Person' }]; }
+        else if (url.pathname.startsWith('/Artists')) { items = [{ Id: url.pathname.endsWith('/AlbumArtists') ? 'album-artist' : 'artist', Name: 'Bach', Type: 'MusicArtist', IsFolder: true }]; }
         else if (url.pathname === '/Genres') { items = [{ Id: 'genre', Name: 'Classical', Type: 'MusicGenre' }]; }
         else if (url.pathname.startsWith('/Playlists/')) { items = [{ ...track, PlaylistItemId: '1' }, { ...track, PlaylistItemId: '2' }]; }
         else if (q.includeitemtypes === 'Playlist') { items = [{ Id: 'playlist', Name: 'Favorites', Type: 'Playlist', IsFolder: true }]; }
@@ -77,8 +78,8 @@ test('music menu changes catalog, artist drill returns to its selected person, a
         await page.locator('.ecf-back .ecf-detail-row').waitFor();
         assert.equal(await page.locator('.ecf-back .ecf-detail-name').textContent(), 'Cantatas');
         await page.locator('.ecf-back-footer button').click(); await current('album', 'music:albumartists');
-        const query = requests.find(call => call.q.personids === 'album-artist');
-        assert.equal(query.q.parentid, 'library'); assert.equal(query.q.persontypes, 'AlbumArtist');
+        const query = requests.find(call => call.q.albumartistids === 'album-artist');
+        assert.equal(query.q.parentid, 'library'); assert.equal(query.q.personids, undefined);
         await page.locator('.ecf-level-up').click(); await current('album-artist', 'music:albumartists');
         await section(3, 'artist', 'artists');
         await section(4, 'playlist', 'playlists');
@@ -94,7 +95,21 @@ test('music menu changes catalog, artist drill returns to its selected person, a
         assert.equal(await page.locator('main').textContent(), 'Native suggestions');
         await page.waitForFunction(() => !document.getElementById('effecta-coverflow-toolbar-button'));
         await section(0, 'album', 'albums');
+        // A stale credit ID must not leave the cold-open screen labelled as
+        // recovering forever, or silently replace a selection without intent.
+        await page.evaluate(() => {
+            const s = window.__effectaBookCoverFlow;
+            s.overlay.hidden = true; s.entries = []; s.books = [];
+            const scope = 'effecta-coverflow-libraries:server:user:library:library';
+            s.selectionAnchors[scope] = { id: 'obsolete', scope, parentId: 'library', keepUntilIntent: true };
+        });
+        await page.locator('#effecta-coverflow-toolbar-button').click();
+        await page.locator('.ecf-catalog-retry').waitFor({ state: 'visible' });
+        assert.doesNotMatch(await page.evaluate(() => window.__effectaBookCoverFlow.title.textContent), /Recupero/);
+        assert.doesNotMatch(await page.evaluate(() => window.__effectaBookCoverFlow.subtitle.textContent), /Caricamento/);
+        await page.locator('.ecf-catalog-retry').click(); await current('album', 'music:albums');
         assert.deepEqual(errors, []);
+        assert.equal(requests.some(call => call.route === '/Persons'), false);
         assert.ok(requests.length < 45, 'bounded catalog requests, without a restoration loop');
     } catch (error) {
         console.error(await page.evaluate(() => {

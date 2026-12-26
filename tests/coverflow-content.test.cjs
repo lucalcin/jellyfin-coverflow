@@ -105,12 +105,12 @@ function musicView(r, tab) {
 
 test('every music menu section requests its own native catalog in the active library', async () => {
     const r = runtime(); const calls = [];
-    for (const [method, endpoint] of [['getItems', 'Items'], ['getPeople', 'Persons'], ['getGenres', 'Genres']]) {
+    for (const [method, endpoint] of [['getItems', 'Items'], ['getAlbumArtists', 'AlbumArtists'], ['getArtists', 'Artists'], ['getGenres', 'Genres']]) {
         r.state.api[method] = async (user, options) => { calls.push({ endpoint, user, options });
             return { Items: [{ Id: endpoint, Type: 'Person', Name: endpoint }], TotalRecordCount: 1 }; };
     }
-    for (const [tab, endpoint, type] of [[0, 'Items', 'MusicAlbum'], [2, 'Persons', 'AlbumArtist'],
-        [3, 'Persons', 'Artist'], [4, 'Items', 'Playlist'], [5, 'Items', 'Audio'],
+    for (const [tab, endpoint, type] of [[0, 'Items', 'MusicAlbum'], [2, 'AlbumArtists', 'MusicAlbum'],
+        [3, 'Artists', 'MusicAlbum'], [4, 'Items', 'Playlist'], [5, 'Items', 'Audio'],
         [6, 'Genres', 'MusicAlbum'], [7, 'Items', 'BoxSet']]) {
         musicView(r, tab);
         const response = await r.loadLibraryPage('user', 'library', 'music', 20, 10);
@@ -123,6 +123,41 @@ test('every music menu section requests its own native catalog in the active lib
     }
     musicView(r, 1); await r.openCoverFlow();
     assert.equal(r.state.overlay.hidden, true); assert.equal(calls.length, 7);
+});
+
+test('artist selection uses MusicArtist IDs rather than same-name person-credit IDs', async () => {
+    const r = runtime(); musicView(r, 3);
+    r.state.api.getPeople = async () => { throw new Error('Persons is not the native music artist catalog'); };
+    r.state.api.getArtists = async () => ({ Items: [{ Id: 'native-artist', Name: 'Bach', Type: 'MusicArtist' }], TotalRecordCount: 1 });
+    await r.loadBooks(false, 'native-artist');
+    assert.equal(r.state.entries[r.state.index].Id, 'native-artist');
+    assert.equal(r.state.reordering, false); assert.equal(r.state.stage.classList.contains('is-locating'), false);
+    assert.equal(r.state.title.textContent, 'Bach');
+});
+
+test('a cold-open missing selection clears recovery labels and enables an explicit catalog retry', async () => {
+    const r = runtime(); musicView(r, 3); r.state.catalogRetryButton = new Node('button');
+    r.state.api.getArtists = async () => ({ Items: [{ Id: 'native', Name: 'Bach', Type: 'MusicArtist' }], TotalRecordCount: 1 });
+    await r.loadBooks(false, 'old-person-credit');
+    assert.equal(r.state.entries.length, 0); assert.equal(r.state.reordering, false);
+    assert.equal(r.state.stage.classList.contains('is-locating'), false);
+    assert.equal(r.state.title.textContent, 'Classica');
+    assert.doesNotMatch(r.state.subtitle.textContent, /Caricamento/);
+    assert.match(r.state.status.textContent, /non è disponibile/);
+    assert.equal(r.state.catalogRetryButton.hidden, false);
+    await r.loadBooks(false);
+    assert.equal(r.state.entries[0].Id, 'native'); assert.equal(r.state.catalogRetryButton.hidden, true);
+});
+
+test('an initial request failure exits loading and can retry without a full browser reload', async () => {
+    const r = runtime(); musicView(r, 2); r.state.catalogRetryButton = new Node('button');
+    r.state.api.getAlbumArtists = async () => { throw new Error('Network failed'); };
+    await r.loadBooks(false, 'artist');
+    assert.equal(r.state.loadingComplete, true); assert.equal(r.state.title.textContent, 'Classica');
+    assert.equal(r.state.reordering, false); assert.equal(r.state.catalogRetryButton.hidden, false);
+    r.state.api.getAlbumArtists = async () => ({ Items: [{ Id: 'artist', Name: 'Bach', Type: 'MusicArtist' }], TotalRecordCount: 1 });
+    await r.loadBooks(false, 'artist');
+    assert.equal(r.state.title.textContent, 'Bach'); assert.equal(r.state.catalogRetryButton.hidden, true);
 });
 
 test('artist and genre drill-downs filter albums, rather than treating names as parent folders', async () => {
@@ -149,7 +184,7 @@ test('switching music sections keeps separate selections and ignores late album 
     const pending = r.loadBooks(true);
     musicView(r, 2); const artistScope = r.getSelectionScope();
     assert.notEqual(albumScope, artistScope);
-    r.state.api.getPeople = async () => ({ Items: [{ Id: 'person', Type: 'Person', Name: 'Bach' }], TotalRecordCount: 1 });
+    r.state.api.getAlbumArtists = async () => ({ Items: [{ Id: 'person', Type: 'Person', Name: 'Bach' }], TotalRecordCount: 1 });
     await r.loadBooks(); release({ Items: [{ Id: 'album', Type: 'MusicAlbum' }], TotalRecordCount: 1 }); await pending;
     assert.equal(r.state.entries[0].Id, 'person'); assert.equal(r.state.entries[0].ecfMusicKind, 'albumartists');
     assert.equal(r.state.selectionAnchors[albumScope].id, 'album');
@@ -157,15 +192,15 @@ test('switching music sections keeps separate selections and ignores late album 
     assert.equal(r.state.reordering, false);
 });
 
-test('artist native-page restoration uses Persons with the matching role and ignores album traffic', async () => {
+test('artist native-page restoration uses native MusicArtist IDs and ignores album traffic', async () => {
     const r = runtime(); musicView(r, 2);
     const scope = r.getSelectionScope();
-    r.readNativeSortRequest({ name: 'https://local.test/Persons?parentId=library&personTypes=AlbumArtist&limit=10&startIndex=0', startTime: 2 });
+    r.readNativeSortRequest({ name: 'https://local.test/Artists/AlbumArtists?parentId=library&limit=10&startIndex=0', startTime: 2 });
     r.readNativeSortRequest({ name: 'https://local.test/Items?parentId=library&includeItemTypes=MusicAlbum&sortBy=DateCreated&sortOrder=Descending', startTime: 3 });
     assert.equal(r.state.nativeQueries[scope].__ecfCatalog, 'albumartists');
     assert.equal(r.getCurrentSortSettings().by, 'SortName');
     const people = Array.from({ length: 11 }, (_, i) => ({ Id: i === 10 ? 'two' : 'person-' + i, Type: 'Person' }));
-    r.state.api.getPeople = async (user, q) => ({ Items: people.slice(q.startindex, q.startindex + q.limit), TotalRecordCount: 11 });
+    r.state.api.getAlbumArtists = async (user, q) => ({ Items: people.slice(q.startindex, q.startindex + q.limit), TotalRecordCount: 11 });
     const result = await r.findNativeItemPage({ id: 'two', scope }, r.state.nativeQueries[scope], { StartIndex: 0 }, () => true);
     assert.equal(result.startIndex, 10);
 });
@@ -220,6 +255,16 @@ test('both artist sections use person portraits and keep a silhouette when the p
     }
 });
 
+test('native MusicArtist cards use the artist image ID, never a person-name or album image', async () => {
+    const r = runtime(); musicView(r, 3); const original = r.document.createElement; const images = [];
+    r.document.createElement = tag => { const node = original(tag); if (tag === 'img') images.push(node); return node; };
+    r.state.api.getItems = async () => { throw new Error('No album fallback for artist portraits'); };
+    const entry = { Id: 'native-artist', Name: 'Bach', Type: 'MusicArtist', ecfMusicKind: 'artists' };
+    const card = addEntry(r, entry); r.loadCardImage(card, entry);
+    const image = images.at(-1); assert.match(image.src, /\/Items\/native-artist\/Images\/Primary/);
+    await image.events.error(); assert.equal(images.at(-1), image);
+});
+
 test('genre and playlist artwork can still use a representative album or track', async () => {
     const r = runtime(); musicView(r, 6); let options;
     r.state.api.getItems = async (user, q) => { options = q; return { Items: [{ Id: 'artwork' }] }; };
@@ -234,7 +279,7 @@ test('genre and playlist artwork can still use a representative album or track',
 test('stalled catalog requests time out once and clear the recovering-selection state', async () => {
     const r = runtime(); musicView(r, 2);
     addEntry(r, { Id: 'person', Type: 'Person', Name: 'Bach', ecfMusicKind: 'albumartists' });
-    let calls = 0; r.state.api.getPeople = () => { calls++; return new Promise(() => {}); };
+    let calls = 0; r.state.api.getAlbumArtists = () => { calls++; return new Promise(() => {}); };
     const pending = r.loadBooks(true); r.expireRequests(); await pending;
     assert.equal(calls, 1); assert.equal(r.state.reordering, false); assert.equal(r.deadlines.size, 0);
     assert.equal(r.state.entries[0].Id, 'person'); assert.equal(r.state.status.classList.contains('is-error'), true);
@@ -243,7 +288,7 @@ test('stalled catalog requests time out once and clear the recovering-selection 
 test('non-progressing catalog pages stop instead of endlessly restoring a missing artist', async () => {
     const r = runtime(); musicView(r, 2); let calls = 0;
     addEntry(r, { Id: 'missing', Name: 'Missing', Type: 'Person', ecfMusicKind: 'albumartists' });
-    r.state.api.getPeople = async () => { calls++; return { Items: [{ Id: 'same', Type: 'Person' }], TotalRecordCount: 1000 }; };
+    r.state.api.getAlbumArtists = async () => { calls++; return { Items: [{ Id: 'same', Type: 'Person' }], TotalRecordCount: 1000 }; };
     await r.loadBooks(true);
     assert.equal(calls, 2); assert.equal(r.state.entries[0].Id, 'missing'); assert.equal(r.state.reordering, false);
 });
