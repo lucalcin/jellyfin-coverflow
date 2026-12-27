@@ -65,6 +65,7 @@ function runtime(storage = new Map()) {
     const source = fs.readFileSync(path.join(__dirname, '../Jellyfin.Plugin.CoverFlow/Web/coverflow.js'), 'utf8')
         .replace('    installStyles();\n    ensureLauncher();\n    waitForApi();', `
             window.testApi = { state, renderBooks, flipCurrent, closeDetails, move, onWheel, onPointerDown,
+                onPointerMove, onPointerUp, onPointerCancel,
                 onKeyDown, browseFolder, showSeries, loadLibraryPage, rebuildEntries, rememberDetails,
                 detailKind, formatDuration, getItemSubtitle, getPrimaryImageUrl, loadBooks, reloadSortedLibrary,
                 readNativeSortRequest, getCurrentSortSettings, getLibraryView, setLibraryView,
@@ -847,18 +848,109 @@ test('returning to a parent folder restores the selected cover and its catalog',
     assert.equal(r.state.folderId, null); assert.equal(r.state.entries, root); assert.equal(r.state.index, 1);
 });
 
-test('scrolling the back does not change cover and touch is not captured by the carousel', async () => {
+test('vertical content scrolling and taps stay native while horizontal swipes change content', async () => {
     const r = runtime(); const entry = { Id: 'album', Type: 'MusicAlbum' }; const card = addEntry(r, entry);
     r.state.api.getItems = async () => ({ Items: [], TotalRecordCount: 0 });
     await r.flipCurrent(entry, card); r.flush();
     const body = card.querySelector('.ecf-back-body');
     r.onWheel({ target: body, deltaY: 40, deltaX: 1, deltaMode: 0, preventDefault() {}, stopPropagation() {} });
     assert.equal(body.scrollTop, 40); assert.equal(r.state.index, 0);
-    r.onPointerDown({ isPrimary: true, pointerId: 9, target: body });
-    assert.equal(r.state.pointerId, null);
+    let captured = 0;
+    r.state.stage.setPointerCapture = () => { captured++; };
+    r.onPointerDown({ isPrimary: true, pointerId: 9, target: body, clientX: 100, clientY: 100 });
+    r.onPointerMove({ pointerId: 9, clientX: 101, clientY: 150 });
+    assert.equal(captured, 0);
+    r.onPointerUp({ pointerId: 9, clientX: 101 });
+    assert.equal(r.state.detailCard, card);
     r.onKeyDown({ key: 'Enter', target: card.querySelector('.ecf-flip-close'), preventDefault() { assert.fail('native button'); } });
     r.onKeyDown({ key: 'Escape', target: body, preventDefault() {} });
     assert.equal(r.state.detailCard, null);
+});
+
+function contentAlbums(r) {
+    const entries = ['a', 'b', 'c'].map(Id => ({ Id, Name: 'Album ' + Id, Type: 'MusicAlbum' }));
+    r.state.books = entries; r.state.entries = entries; r.renderBooks();
+    r.state.api.getItems = async (user, q) => ({ Items: [{ Id: q.ParentId + '-song', Name: 'Track ' + q.ParentId, Type: 'Audio' }], TotalRecordCount: 1 });
+    return entries;
+}
+
+test('navigation keeps content open, preserves it at bounds and ignores stale responses', async () => {
+    const r = runtime(); const entries = contentAlbums(r);
+    let finishOld;
+    r.state.api.getItems = async (user, q) => q.ParentId === 'a'
+        ? new Promise(resolve => { finishOld = resolve; })
+        : ({ Items: [{ Id: 'b-song', Name: 'Current track', Type: 'Audio' }], TotalRecordCount: 1 });
+    const oldRequest = r.flipCurrent(entries[0], r.state.cards[0]);
+    r.move(1); await new Promise(resolve => setImmediate(resolve)); r.flush();
+    assert.equal(r.state.detailCard, r.state.cards[1]);
+    assert.equal(r.state.detailKey, 'item:b');
+    assert.equal(r.state.cards[1].querySelector('.ecf-detail-name').textContent, 'Current track');
+    finishOld({ Items: [{ Id: 'old', Name: 'Stale track' }], TotalRecordCount: 1 }); await oldRequest;
+    assert.equal(r.state.cards[1].querySelector('.ecf-detail-name').textContent, 'Current track');
+    r.move(1); await new Promise(resolve => setImmediate(resolve));
+    const body = r.state.cards[2].querySelector('.ecf-back-body'); body.scrollTop = 73;
+    r.move(1);
+    assert.equal(r.state.index, 2); assert.equal(body.scrollTop, 73);
+    assert.equal(r.state.detailCard, r.state.cards[2]);
+});
+
+test('horizontal wheel and side-cover clicks navigate content while vertical reading stays in its list', async () => {
+    const r = runtime(); const entries = contentAlbums(r);
+    await r.flipCurrent(entries[0], r.state.cards[0]); r.flush();
+    const body = r.state.detailCard.querySelector('.ecf-back-body');
+    const wheel = { target: body, deltaX: 80, deltaY: 2, deltaMode: 0, preventDefault() {}, stopPropagation() {} };
+    r.onWheel(wheel); await new Promise(resolve => setImmediate(resolve)); r.flush();
+    assert.equal(r.state.index, 1); assert.equal(r.state.detailCard, r.state.cards[1]);
+    r.state.cards[2].querySelector('.ecf-front').events.click();
+    await new Promise(resolve => setImmediate(resolve)); r.flush();
+    assert.equal(r.state.index, 2); assert.equal(r.state.detailCard, r.state.cards[2]);
+    r.onWheel({ ...wheel, target: r.state.detailCard.querySelector('.ecf-back-body'), deltaX: 0, deltaY: 90 });
+    assert.equal(r.state.index, 2);
+    assert.equal(r.state.detailCard.querySelector('.ecf-back-body').scrollTop, 90);
+    r.state.wheelLockedUntil = 0;
+    r.onWheel({ ...wheel, target: r.state.stage, deltaX: 0, deltaY: -80 });
+    assert.equal(r.state.index, 1); assert.equal(r.state.detailCard, r.state.cards[1]);
+});
+
+test('swiping a content row changes album and suppresses accidental track activation', async () => {
+    const r = runtime(); const entries = contentAlbums(r);
+    await r.flipCurrent(entries[0], r.state.cards[0]); r.flush();
+    let captured = 0; r.state.stage.setPointerCapture = () => { captured++; };
+    const row = r.state.detailCard.querySelector('.ecf-detail-row');
+    const oldBack = r.state.detailCard.querySelector('.ecf-back');
+    r.onPointerDown({ isPrimary: true, pointerId: 8, clientX: 200, clientY: 200, target: row });
+    r.onPointerMove({ pointerId: 8, clientX: 140, clientY: 203, preventDefault() {} });
+    assert.equal(captured, 1);
+    r.onPointerUp({ pointerId: 8, clientX: 140 });
+    assert.equal(r.state.index, 1); assert.equal(r.state.detailCard, r.state.cards[1]);
+    let cancelled = false;
+    oldBack.events.click({ preventDefault() { cancelled = true; }, stopPropagation() {} });
+    assert.equal(cancelled, true);
+});
+
+test('left/right keys navigate from a content row without taking its Enter or vertical keys', async () => {
+    const r = runtime(); const entries = contentAlbums(r);
+    await r.flipCurrent(entries[0], r.state.cards[0]); r.flush();
+    const row = r.state.detailCard.querySelector('.ecf-detail-row');
+    for (const key of ['Enter', 'ArrowDown']) {
+        r.onKeyDown({ target: row, key, preventDefault() { assert.fail('native reading/activation'); } });
+    }
+    r.onKeyDown({ target: row, key: 'ArrowRight', preventDefault() {} });
+    assert.equal(r.state.index, 1); assert.equal(r.state.detailCard, r.state.cards[1]);
+});
+
+test('accelerated content navigation fetches the settled item rather than every transient album', async () => {
+    const r = runtime(); const entries = contentAlbums(r); const requests = [];
+    r.state.api.getItems = async (user, q) => {
+        requests.push(q.ParentId); return { Items: [], TotalRecordCount: 0 };
+    };
+    await r.flipCurrent(entries[0], r.state.cards[0]); r.flush();
+    r.state.stage.classList.add('is-fast-scrolling');
+    r.move(1); r.move(1);
+    assert.deepEqual(requests, ['a']);
+    r.flush(); await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, ['a', 'c']);
+    assert.equal(r.state.detailCard, r.state.cards[2]);
 });
 
 test('books fetch their plot only when opened and render metadata as plain text', async () => {

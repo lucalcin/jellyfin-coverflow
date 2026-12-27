@@ -59,7 +59,10 @@
         activeEnd: -1,
         pointerId: null,
         pointerStartX: 0,
+        pointerStartY: 0,
         pointerCurrentX: 0,
+        pointerInDetails: false,
+        pointerDragged: false,
         pointerStartCardIndex: null,
         suppressClickUntil: 0,
         wheelLockedUntil: 0,
@@ -897,7 +900,7 @@
             '.ecf-detail-action:hover,.ecf-detail-action:focus-visible{background:#00a4dc40;outline:2px solid #6ed1f2}',
             '.ecf-back-footer .ecf-detail-action.ecf-icon-button{display:inline-flex;align-items:center;justify-content:center;width:2.75rem;height:2.75rem;padding:0;font-size:1.4rem}',
             '.ecf-stage.has-details{touch-action:pan-y}',
-            '.ecf-stage.has-details .ecf-card:not(.is-flipped){opacity:.22!important;pointer-events:none!important}',
+            '.ecf-stage.has-details .ecf-card:not(.is-flipped){opacity:.35!important}',
             '.ecf-stage.has-details .ecf-cover-surface{-webkit-box-reflect:unset}',
             '.ecf-stage.has-details .ecf-card.is-flipped{filter:none!important;z-index:120!important}',
             '.ecf-card:focus-visible{outline:3px solid #00a4dc;outline-offset:5px}',
@@ -2990,11 +2993,11 @@
         body.scrollTop = savedScroll;
     }
 
-    async function flipCurrent(entry, card) {
+    async function flipCurrent(entry, card, navigating) {
         if (state.detailCard === card) { closeDetails(true); return; }
-        stopArrowHold();
+        if (!navigating) { stopArrowHold(); }
         closeDetails();
-        setSearchVisible(false);
+        if (!navigating) { setSearchVisible(false); }
         var generation = ++state.detailGeneration;
         state.detailCard = card;
         state.detailKey = detailKey(entry);
@@ -3003,6 +3006,12 @@
         var oldBack = card.querySelector('.ecf-back');
         if (oldBack) { oldBack.remove(); pruneTranslations(); }
         var back = element('section', 'ecf-back');
+        back.addEventListener('click', function ignoreSwipeClick(event) {
+            if (Date.now() < state.suppressClickUntil) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
         // Size only the back plane, leaving cover geometry untouched throughout the flip.
         back.style.setProperty('--ecf-back-height', Math.max(180, Math.min(480, state.stage.clientHeight - 60)) + 'px');
         translated(back, 'contentOf', [getEntryTitle(entry)], 'aria-label');
@@ -3041,7 +3050,7 @@
                 card.classList.add('is-flipped');
                 // On small screens the enlarged back owns the reading area.
                 if (state.heading) { state.heading.hidden = window.innerWidth <= 600; }
-                close.focus({ preventScroll: true });
+                if (!navigating) { close.focus({ preventScroll: true }); }
                 positionHeading();
             }
         });
@@ -3049,6 +3058,11 @@
             var cached = state.detailCache.get(state.detailKey);
             var data = cached;
             if (!data) {
+                if (navigating && state.stage.classList.contains('is-fast-scrolling')) {
+                    // Skip transient items during an accelerated hold instead of flooding the server.
+                    await new Promise(function settleContent(resolve) { window.setTimeout(resolve, 150); });
+                    if (generation !== state.detailGeneration) { return; }
+                }
                 if (kind === 'volumes') {
                     data = { kind: kind, item: entry, items: entry.books, total: entry.books.length, complete: state.loadingComplete };
                 } else if (kind === 'track') {
@@ -3080,9 +3094,15 @@
         if (state.entries.length === 0) {
             return;
         }
+        var next = Math.max(0, Math.min(state.entries.length - 1, state.index + delta));
+        if (next === state.index) { return; }
+        var showContent = Boolean(state.detailCard);
         closeDetails();
-        state.index = Math.max(0, Math.min(state.entries.length - 1, state.index + delta));
+        state.index = next;
         renderPosition();
+        if (showContent && state.cards[next]) {
+            flipCurrent(state.entries[next], state.cards[next], true);
+        }
     }
 
     function stopArrowHold() {
@@ -3125,8 +3145,13 @@
             var speed = Math.min(12, 4 + Math.max(0, elapsed - 420) / 250);
             state.flowPosition = Math.max(0, Math.min(state.entries.length - 1,
                 state.flowPosition + direction * speed * deltaSeconds));
-            state.index = Math.max(0, Math.round(state.flowPosition));
-            renderPosition();
+            var next = Math.max(0, Math.round(state.flowPosition));
+            if (state.detailCard && next !== state.index) {
+                move(next - state.index);
+            } else {
+                state.index = next;
+                renderPosition();
+            }
             frameId = window.requestAnimationFrame(animateHold);
         }
 
@@ -3176,16 +3201,16 @@
             }
             return;
         }
-        if (state.detailCard) {
+        if (state.detailCard && Math.abs(event.deltaY) >= Math.abs(event.deltaX)) {
             var back = event.target && event.target.closest && event.target.closest('.ecf-back');
-            event.preventDefault();
-            event.stopPropagation();
             if (back) {
+                event.preventDefault();
+                event.stopPropagation();
                 var body = back.querySelector('.ecf-back-body');
                 var unit = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? body.clientHeight : 1;
                 body.scrollTop += event.deltaY * unit;
+                return;
             }
-            return;
         }
         event.preventDefault();
         event.stopPropagation();
@@ -3203,17 +3228,23 @@
     }
 
     function onPointerDown(event) {
-        if (state.detailCard) { return; }
         if (!event.isPrimary || state.pointerId !== null) {
             return;
         }
+        var inDetails = Boolean(state.detailCard && event.target.closest && event.target.closest('.ecf-back'));
+        if (inDetails && event.target.closest('.ecf-flip-close,.ecf-detail-action,input,textarea,select')) { return; }
         state.pointerId = event.pointerId;
         state.pointerStartX = event.clientX;
+        state.pointerStartY = event.clientY;
         state.pointerCurrentX = event.clientX;
+        state.pointerInDetails = inDetails;
+        state.pointerDragged = false;
         var startCard = event.target.closest && event.target.closest('.ecf-card');
         state.pointerStartCardIndex = startCard ? Number(startCard.dataset.index) : null;
-        state.stage.setPointerCapture(event.pointerId);
-        state.stage.classList.add('is-dragging');
+        if (!inDetails) {
+            state.stage.setPointerCapture(event.pointerId);
+            state.stage.classList.add('is-dragging');
+        }
     }
 
     function onPointerMove(event) {
@@ -3222,6 +3253,13 @@
         }
         state.pointerCurrentX = event.clientX;
         var delta = state.pointerCurrentX - state.pointerStartX;
+        if (state.pointerInDetails && !state.pointerDragged) {
+            // A vertical reading gesture stays native; capture only a deliberate sideways swipe.
+            if (Math.abs(delta) < 8 || Math.abs(delta) <= Math.abs(event.clientY - state.pointerStartY)) { return; }
+            state.pointerDragged = true;
+            state.stage.setPointerCapture(event.pointerId);
+            state.stage.classList.add('is-dragging');
+        }
         if (Math.abs(delta) > 4) {
             event.preventDefault();
         }
@@ -3243,12 +3281,16 @@
         }
         var delta = event.clientX - state.pointerStartX;
         state.pointerId = null;
+        var nativeContentTap = state.pointerInDetails && !state.pointerDragged;
+        state.pointerInDetails = false;
         state.stage.classList.remove('is-dragging');
+        if (nativeContentTap) { state.pointerStartCardIndex = null; return; }
+        if (state.pointerDragged) { state.suppressClickUntil = Date.now() + 400; }
         state.stage.getBoundingClientRect();
         if (Math.abs(delta) >= 35) {
             state.suppressClickUntil = Date.now() + 400;
             move(delta < 0 ? 1 : -1);
-        } else if (Math.abs(delta) < 8 && state.pointerStartCardIndex === state.index) {
+        } else if (!state.pointerDragged && Math.abs(delta) < 8 && state.pointerStartCardIndex === state.index) {
             state.suppressClickUntil = Date.now() + 400;
             renderPosition();
             activateCurrent();
@@ -3266,6 +3308,8 @@
             return;
         }
         state.pointerId = null;
+        state.pointerInDetails = false;
+        state.pointerDragged = false;
         state.pointerStartCardIndex = null;
         state.stage.classList.remove('is-dragging');
         state.stage.getBoundingClientRect();
@@ -3280,7 +3324,8 @@
             closeDetails(true);
             return;
         }
-        if (target && target.closest && target.closest('.ecf-back')) { return; }
+        if (target && target.closest && target.closest('.ecf-back')
+            && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') { return; }
         if (target && target.closest && target.closest('.ecf-controls')
             && (event.key === 'Enter' || event.key === ' ')) {
             return;

@@ -34,6 +34,55 @@ window.chooseSection=async tab=>{location.hash='#/music?topParentId=library&tab=
 chooseSection(0);
 </script></body></html>`;
 
+test('content mode keeps the carousel usable without stealing vertical reading or arrow holds', async () => {
+    const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const albums = Array.from({ length: 8 }, (_, index) => ({ Id: 'album' + index, Name: 'Album ' + index, Type: 'MusicAlbum' }));
+    const errors = []; page.on('pageerror', error => errors.push(error.message));
+    await page.route('http://content.test/**', route => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/') { return route.fulfill({ contentType: 'text/html', body: html }); }
+        if (url.pathname.includes('/Images/')) { return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#345"/></svg>' }); }
+        const q = Object.fromEntries([...url.searchParams].map(([key, value]) => [key.toLowerCase(), value]));
+        const items = q.parentid?.startsWith('album') ? Array.from({ length: 30 }, (_, index) => ({
+            Id: q.parentid + '-' + index, Name: 'Track ' + q.parentid + ' / ' + index, Type: 'Audio', IndexNumber: index + 1,
+        })) : albums;
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ Items: items, TotalRecordCount: items.length }) });
+    });
+    const settled = index => page.waitForFunction(index => {
+        const state = window.__effectaBookCoverFlow;
+        return state.index === index && state.detailCard === state.cards[index]
+            && state.detailCard.classList.contains('is-flipped')
+            && state.detailCard.querySelector('.ecf-detail-name')?.textContent.startsWith('Track album' + index);
+    }, index);
+    try {
+        await page.goto('http://content.test/'); await page.addScriptTag({ content: source });
+        await page.waitForFunction(() => Boolean(window.__effectaBookCoverFlow.api));
+        await page.evaluate(() => finishLibraryDiscovery());
+        await page.locator('#effecta-coverflow-toolbar-button').click();
+        await page.locator('.ecf-card[data-index="0"] .ecf-front').click(); await settled(0);
+        const body = page.locator('.ecf-card.is-current .ecf-back-body');
+        await body.hover(); await page.mouse.wheel(0, 130);
+        await page.waitForFunction(() => window.__effectaBookCoverFlow.detailCard.querySelector('.ecf-back-body').scrollTop > 0);
+        assert.equal(await page.evaluate(() => window.__effectaBookCoverFlow.index), 0);
+        await page.mouse.wheel(110, 0); await settled(1);
+        assert.equal(await page.locator('.ecf-card[data-index="2"]').evaluate(node => getComputedStyle(node).pointerEvents), 'auto');
+        await page.locator('.ecf-card.is-current .ecf-detail-row').first().focus();
+        await page.keyboard.press('ArrowLeft'); await settled(0);
+        const next = await page.locator('.ecf-controls > button').nth(2).boundingBox();
+        await page.mouse.move(next.x + next.width / 2, next.y + next.height / 2);
+        await page.mouse.down();
+        await page.waitForFunction(() => window.__effectaBookCoverFlow.index >= 3);
+        await page.mouse.up();
+        await page.waitForFunction(() => {
+            const state = window.__effectaBookCoverFlow;
+            return !state.arrowHoldStop && state.detailCard === state.cards[state.index]
+                && state.detailCard.querySelector('.ecf-detail-name')?.textContent.startsWith('Track album' + state.index);
+        });
+        assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+});
+
 test('music menu changes catalog, artist drill returns to its selected person, and suggestions stay native', async () => {
     const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE });
     const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.13 — 2026-12-27
+
+- Keep content mode open when moving between covers with arrows, side-cover
+  clicks, horizontal trackpad gestures or swipes, including rapid arrow holds.
+- Preserve vertical scrolling and normal track/episode activation inside the
+  content panel. Left/right keys navigate while vertical keys remain native.
+- Preserve the current panel at catalog boundaries and ignore late responses
+  from an item that is no longer selected.
+- Add content-navigation, gesture separation and held-arrow regression checks.
+
 ## 0.4.12 — 2026-12-26
 
 - Fix remembered music views opening before library discovery completes. Derive

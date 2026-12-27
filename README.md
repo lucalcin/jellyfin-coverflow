@@ -38,6 +38,9 @@ official Jellyfin plugin and does not add this interface to native TV clients.
 - **Mouse, keyboard and touch.** Click side covers, use arrow keys, wheel or swipe;
   hold an arrow to accelerate. A search field supports title-prefix navigation
   and opens the keyboard on mobile.
+- **Browse with content open.** Keep tracks, episodes or the plot visible while
+  moving between items. Swipe or scroll horizontally to navigate; scroll
+  vertically inside the content panel to read its list or text.
 - **An A-Z/# side index.** Jump to the first matching initial without changing
   the current order. Accents are normalized; # covers numbers and other symbols.
 - **The same item across views.** Keep the current item ID when switching
@@ -113,13 +116,13 @@ on access to the maintainer's home media server.
 
 ### Manual alternative
 
-Download `CoverFlow_0.4.12_Jellyfin12.zip` from
-[Releases](https://github.com/lucalcin/jellyfin-coverflow/releases/tag/v0.4.12).
+Download `CoverFlow_0.4.13_Jellyfin12.zip` from
+[Releases](https://github.com/lucalcin/jellyfin-coverflow/releases/tag/v0.4.13).
 Stop Jellyfin and extract its three files into a dedicated plugin-version
-directory such as `CoverFlow_0.4.12.0` under **your installation's plugin directory**:
+directory such as `CoverFlow_0.4.13.0` under **your installation's plugin directory**:
 
 ```text
-CoverFlow_0.4.12.0/
+CoverFlow_0.4.13.0/
   Jellyfin.Plugin.CoverFlow.dll
   meta.json
   coverflow.png
