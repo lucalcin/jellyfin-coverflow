@@ -8,8 +8,9 @@ view. Turn a cover over to explore its content, without leaving your library.
 [![Preview](https://img.shields.io/badge/status-early_preview-blue)](https://github.com/lucalcin/jellyfin-coverflow/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![Checks](https://github.com/lucalcin/jellyfin-coverflow/actions/workflows/checks.yml/badge.svg)](https://github.com/lucalcin/jellyfin-coverflow/actions/workflows/checks.yml)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support_development-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/effecta)
 
-![CoverFlow project artwork — illustrative, not an interface screenshot](artwork/coverflow.png)
+![Music album browsing in CoverFlow](docs/screenshots/music-albums.png)
 
 An independent, free and open-source extension for **Jellyfin Web**.
 **Early preview:** feedback and device testing are welcome. It is not an
@@ -17,7 +18,11 @@ official Jellyfin plugin and does not add this interface to native TV clients.
 
 [Download the preview](https://github.com/lucalcin/jellyfin-coverflow/releases)
 · [Report a problem](https://github.com/lucalcin/jellyfin-coverflow/issues/new/choose)
-· [Support development](https://ko-fi.com/effecta)
+· [Forum discussion](https://forum.jellyfin.org/t-plugin-coverflow-old-itunes-nostalgia-for-music-and-more)
+· **[Support development on Ko-fi](https://ko-fi.com/effecta)**
+
+Inspired by nostalgia for the old iTunes Cover Flow view, this project started
+with music albums and grew to include movies, TV series, books and comics.
 
 ## What it does
 
@@ -57,6 +62,15 @@ official Jellyfin plugin and does not add this interface to native TV clients.
 
 CoverFlow reads the existing catalog, metadata and images. It does not duplicate
 your collection or rewrite media files, metadata or the Jellyfin database.
+
+## Artist browsing
+
+The Artists and Album artists sections use artist portraits when available.
+Turn an artist card over to explore the albums in the current library.
+
+| Artist portraits | Turn a card over to explore its albums |
+| --- | --- |
+| ![Artist portraits in CoverFlow](docs/screenshots/music-artists.png) | ![An artist card showing its albums](docs/screenshots/music-artist-content.png) |
 
 ## Compatibility and requirements
 
@@ -194,6 +208,16 @@ browser, library type and approximate size in a
 [bug report](https://github.com/lucalcin/jellyfin-coverflow/issues/new/choose).
 Remove tokens, API keys, personal server addresses and private paths from any
 screenshots or logs. See [SECURITY.md](SECURITY.md) for sensitive reports.
+
+## Discussion and support
+
+Share feedback, screenshots and browser/device experiences in the
+[CoverFlow discussion on the Jellyfin forum](https://forum.jellyfin.org/t-plugin-coverflow-old-itunes-nostalgia-for-music-and-more).
+For reproducible bugs, use the GitHub issue link above.
+
+**[Buy me a coffee on Ko-fi](https://ko-fi.com/effecta)** if you enjoy CoverFlow
+and would like to support its development. CoverFlow is free and open source;
+donations are entirely optional. You can also use GitHub's **Sponsor** button.
 
 ## Build and test
 
